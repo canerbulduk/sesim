@@ -78,7 +78,7 @@ const COLORS = ['#b84a08', '#1763b6', '#006f73', '#7b3fa0', '#ab2864', '#775700'
 
 /* ================= storage (stays on this iPad) ================= */
 const media = new Map();           // "<id>:img" / "<id>:aud" -> data URL
-const fresh = () => ({ v: 1, cats: defaults(), log: [], set: { count: 6, delay: 800, rate: .85, voice: '', right: false, ask: true } });
+const fresh = () => ({ v: 1, cats: defaults(), log: [], set: { count: 6, delay: 800, hold: 800, rate: .85, voice: '', right: false, ask: true } });
 let state = fresh(), db = null, storeOk = false;
 const open = () => new Promise((ok, no) => {
   const r = indexedDB.open('sesim', 1);
@@ -121,7 +121,7 @@ function clean(s) {
   return { v: 1,
     cats: s.cats.map(c => ({ ...node(c), color: COLORS.includes(c.color) ? c.color : COLORS[6], items: (c.items || []).map(node) })),
     log: (Array.isArray(s.log) ? s.log : []).filter(l => Number.isFinite(l.t)).map(l => ({ t: l.t, text: str(l.text) })),
-    set: { count: [2, 4, 6].includes(t.count) ? t.count : f.set.count, delay: +t.delay || f.set.delay, rate: +t.rate || f.set.rate, voice: str(t.voice), right: !!t.right, ask: t.ask !== false } };
+    set: { count: [2, 4, 6].includes(t.count) ? t.count : f.set.count, delay: +t.delay || f.set.delay, hold: [0, 500, 800, 1200].includes(t.hold) ? t.hold : f.set.hold, rate: +t.rate || f.set.rate, voice: str(t.voice), right: !!t.right, ask: t.ask !== false } };
 }
 const uid = () => 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -133,6 +133,7 @@ function el(tag, props = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'on') e.addEventListener('click', v);
     else if (k === 'tap') { e.type = 'button'; e._tap = v; e.dataset.tap = ''; }
+    else if (k === 'say') e._say = v;
     else if (k === 'c') e.style.setProperty('--c', v);
     else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v === true ? '' : v);
   }
@@ -191,14 +192,15 @@ function clip(text) {
   return clips.get(text);
 }
 function hush() { turn++; player.pause(); if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
+let blocked = null;   // a sound the browser refused because no touch had finished yet
 /* list: [{ url, text }], played one after another */
 function playAll(list) {
-  hush(); const mine = turn;
+  hush(); blocked = null; const mine = turn, all = [...list];
   const next = () => {
     if (mine !== turn || !list.length) return;
     const { url, text } = list.shift();
     if (!url) return utter(text, next);
-    let failed = false; const fail = e => { if (failed || mine !== turn) return; failed = true; console.warn('sound', e); utter(text, next); };
+    let failed = false; const fail = e => { if (failed || mine !== turn) return; failed = true; if (e?.name === 'NotAllowedError') { blocked = all; return; } console.warn('sound', e); utter(text, next); };
     player.onended = next; player.onerror = fail; player.src = url;
     player.playbackRate = player.defaultPlaybackRate = state.set.rate / .85;
     player.play().catch(fail);
@@ -214,6 +216,11 @@ function utter(text, next) {
 }
 function speak(text, id, after, ring) {
   playAll([ring && { url: clip('#zil') || null, text: '' }, { url: (id && media.get(id + ':aud')) || clip(text), text }, after && { url: clip(after), text: after }].filter(Boolean));
+}
+/* a short touch: only the word on the button */
+function sayLabel(x) {
+  const own = x.items || (!Object.hasOwn(window.CLIPS || {}, x.label) && media.has(x.id + ':aud'));
+  speak(x.label, own ? x.id : null);
 }
 /* play even when the iPad is on silent, where the browser allows it */
 const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch {} };
@@ -232,12 +239,12 @@ function askNow() { const x = options()[ui.idx]; if (x) speak(ask(x)); }
 function choose(x) {
   if (ui.stage === 'level') { ui.level = x; return finish(); }
   ui.idx = ui.page = 0;
-  if (!ui.cat) { ui.cat = x; if (helper) { render(); return askNow(); } speak(x.say || x.label, x.id); return render(); }
+  if (!ui.cat) { ui.cat = x; if (helper) { render(); return askNow(); } sayLabel(x); return render(); }
   ui.item = x;
   if (ui.cat.id === 'agri') {
     ui.stage = 'level';
     if (helper) { render(); return askNow(); }
-    speak(`${x.label} ağrıyor`, null, 'Ne kadar ağrıyor?'); return render();
+    speak('Ne kadar ağrıyor?'); return render();
   }
   finish();
 }
@@ -273,7 +280,7 @@ function flash(k, word) {
   speak(word); const f = $('flash'); f.className = k; f.replaceChildren(glyph(G[k]), word); f.hidden = false;
   clearTimeout(flashT); flashT = setTimeout(() => f.hidden = true, 1700);
 }
-const tile = x => el('button', { className: 'tile', c: colorOf(x), tap: () => choose(x) }, pic(x), el('b', {}, x.label));
+const tile = x => el('button', { className: 'tile', c: colorOf(x), tap: () => choose(x), say: () => sayLabel(x) }, pic(x), el('b', {}, x.label));
 
 function render() {
   const s = state.set, tall = innerHeight > innerWidth, main = $('main');
@@ -301,7 +308,7 @@ function render() {
       cls = 'body'; const fig = el('div', { className: 'fig', c: ui.cat.color }), svg = bodySvg('', true);
       svg.querySelectorAll('[data-r]').forEach(g => {
         const x = options().find(o => o.id === g.dataset.r);
-        if (x) { g._tap = () => choose(x); g.dataset.tap = ''; g.setAttribute('role', 'button'); g.setAttribute('aria-label', x.label); } else g.setAttribute('opacity', '.35');
+        if (x) { g._tap = () => choose(x); g._say = () => sayLabel(x); g.dataset.tap = ''; g.setAttribute('role', 'button'); g.setAttribute('aria-label', x.label); } else g.setAttribute('opacity', '.35');
       });
       fig.append(svg, el('span', { className: 'l' }, 'Sol'), el('span', { className: 'r' }, 'Sağ'));
       body = [fig, el('div', { className: 'side' }, list.map(tile))];
@@ -326,25 +333,36 @@ function render() {
     b('', 'home', 'Başa dön', home, atHome));
 }
 
-/* Forgiving touch: a sliding finger still counts, repeats are ignored,
-   and a resting palm elsewhere does not block the tap. */
+/* Pictures: a short touch reads the word, holding opens it.
+   Other buttons act on a short touch.
+   Forgiving: a sliding finger still counts, repeats are ignored,
+   and a resting palm elsewhere does not block the touch. */
 const held = new Map(); let quietUntil = 0, lifted = null;
 const target = n => n?.closest?.('[data-tap]');
-function fire(t) { const now = performance.now(); if (now < quietUntil || !t?._tap) return; quietUntil = now + state.set.delay; t._tap(); }
+function fire(t) { quietUntil = performance.now() + state.set.delay; t._tap(); }
+function short(t) { if (!t?._tap || performance.now() < quietUntil) return; t._say && state.set.hold ? t._say() : fire(t); }
+function release(id) { const h = held.get(id); if (h) { held.delete(id); clearTimeout(h.timer); h.t.classList.remove('down', 'holding'); } return h; }
+/* Safari lets sound start only when a touch ends: retry what it refused */
+const retry = () => { if (blocked) playAll(blocked); };
 $('board').addEventListener('pointerdown', e => {
-  const t = target(e.target); if (!t) return;
-  held.set(e.pointerId, { t, x: e.clientX, y: e.clientY }); t.classList.add('down');
+  const t = target(e.target); if (!t || (e.pointerType === 'mouse' && e.button)) return;
+  release(e.pointerId);
+  const h = { t, x: e.clientX, y: e.clientY }, wait = t._say && state.set.hold; held.set(e.pointerId, h); t.classList.add('down');
+  if (wait) {
+    t.style.setProperty('--hold', wait + 'ms'); t.classList.add('holding');
+    h.timer = setTimeout(() => { release(e.pointerId); if (t.isConnected) fire(t); }, wait);
+    e.target.addEventListener('touchend', retry, { once: true });   // the screen has changed by then, so listen on the picture itself
+  }
 });
+const astray = (h, e) => Math.hypot(e.clientX - h.x, e.clientY - h.y) >= 70 && target(document.elementFromPoint(e.clientX, e.clientY)) !== h.t;
+addEventListener('pointermove', e => { const h = held.get(e.pointerId); if (h && astray(h, e)) release(e.pointerId); });
 addEventListener('pointerup', e => {
-  const h = held.get(e.pointerId); if (!h) return; held.delete(e.pointerId); h.t.classList.remove('down');
-  const same = target(document.elementFromPoint(e.clientX, e.clientY)) === h.t;
-  if (!h.t.isConnected || !(same || Math.hypot(e.clientX - h.x, e.clientY - h.y) < 70)) return;
-  if (e.pointerType === 'touch' && 'ontouchend' in window) lifted = h.t; else fire(h.t);
+  const h = release(e.pointerId); if (!h || !h.t.isConnected || astray(h, e)) return;
+  if (e.pointerType === 'touch' && 'ontouchend' in window) lifted = h.t; else short(h.t);
 });
-/* Safari lets sound start from touchend, so touches act there */
-addEventListener('touchend', () => { const t = lifted; lifted = null; if (t?.isConnected) fire(t); });
-addEventListener('pointercancel', e => { held.get(e.pointerId)?.t.classList.remove('down'); held.delete(e.pointerId); });
-$('board').addEventListener('click', e => { if (e.detail === 0) fire(target(e.target)); });   // keyboard, VoiceOver, Switch Control
+addEventListener('touchend', () => { const t = lifted; lifted = null; if (t?.isConnected) short(t); });
+addEventListener('pointercancel', e => release(e.pointerId));
+$('board').addEventListener('click', e => { const t = target(e.target); if (e.detail === 0 && t) fire(t); });   // keyboard, VoiceOver, Switch Control
 $('board').addEventListener('contextmenu', e => e.preventDefault());
 function holdToOpen(b) {
   let t; const stop = () => { clearTimeout(t); b.classList.remove('going'); };
@@ -441,13 +459,13 @@ function editor(x, cat) {
   const foot = () => el('div', { className: 'bar' }, btn('Kaydet', store, 'main'), btn('Vazgeç', leave));
   page(el('div', { className: 'bar' }, el('h1', {}, isNew ? (cat ? 'Yeni resim' : 'Yeni başlık') : 'Düzenle'), foot()), status,
     field('Kısa ad', label, 'Resmin altında yazar.'),
-    !pain && field('iPad’in söyleyeceği cümle', say, 'Onun ağzından yazın.'),
+    cat && !pain && field('iPad’in söyleyeceği cümle', say, 'Onun ağzından yazın.'),
     field('Tek tek sorarken', q, 'Evet ya da hayır denebilen bir soru yazın. Boş kalırsa addan oluşturulur.'),
     !cat && el('div', { className: 'field' }, el('b', {}, 'Renk'), cols),
     el('div', { className: 'field' }, el('b', {}, 'Resim'), box,
       el('div', { className: 'bar', style: 'margin-top:12px' }, el('label', { className: 'btn main' }, file, el('span', {}, 'Fotoğraf çek ya da seç'))),
       el('p', {}, 'En iyisi onun kendi bardağının, yatağının, yakınlarının fotoğrafıdır. İsterseniz çizimlerden seçin:'), icons),
-    !pain && el('div', { className: 'field' }, el('b', {}, 'Ses kaydı (isteğe bağlı)'), voice, el('small', {}, 'Aileden birinin sesi, iPad’in sesi yerine çalar. En fazla 15 saniye.')),
+    !pain && el('div', { className: 'field' }, el('b', {}, 'Ses kaydı (isteğe bağlı)'), voice, el('small', {}, (cat ? 'Cümleyi okuyun.' : 'Başlığın adını okuyun.') + ' Uygulamanın sesi yerine çalar. En fazla 15 saniye.')),
     el('div', { className: 'bar' }, btn('Kaydet', store, 'main'), btn('Vazgeç', leave), x?.custom && sure('Sil', remove)));
   draw(); scroll0();
 }
@@ -470,6 +488,7 @@ function tabSettings() {
     pick('Ekrandaki resim sayısı', 'count', [[2, '2'], [4, '4'], [6, '6']], 'Zorlanıyorsa azaltın. “Kolay mod” düğmesi hemen 2’ye indirir.'),
     pick('Sol taraf boş kalsın', 'right', [[false, 'Hayır'], [true, 'Evet']], 'Soldaki resimleri fark etmiyorsa her şeyi sağa toplar.'),
     pick('Üst üste dokunma koruması', 'delay', [[400, 'Kısa'], [800, 'Orta'], [1500, 'Uzun']], 'Eli titriyorsa ya da art arda dokunuyorsa uzatın.'),
+    pick('Resmi açmak için', 'hold', [[500, 'Kısa basılı tut'], [800, 'Orta'], [1200, 'Uzun'], [0, 'Dokunmak yeter']], 'Kısa dokunuş yalnızca resmin adını okur, basılı tutmak açar. Basılı tutmakta zorlanıyorsa “Dokunmak yeter”i seçin.'),
     pick('“Doğru mu?” diye sesli sorsun', 'ask', [[true, 'Evet'], [false, 'Hayır']]),
     pick('Konuşma hızı', 'rate', [[.7, 'Yavaş'], [.85, 'Orta'], [1, 'Normal']]),
     field('Ses', sel, 'Sizin yazdığınız yeni cümleleri iPad’in kendi sesi okur.'),
@@ -512,9 +531,9 @@ async function exportAll() {
 function tabHow() {
   const p = (h, ...t) => [el('h2', {}, h), ...t.map(x => el('p', {}, x))];
   return [
-    ...p('Resimlerle', 'iPad’i ortadan biraz sağa, rahat uzanacağı yere koyun. Dokunduğu resmin cümlesi söylenir ve “Doğru mu?” diye sorulur. Evet derse ekran yeşil olur; hayır derse listeye döner.', 'Aradığı şey yoksa “Başka bir şey”e basar. Varsa sonraki sayfa açılır, yoksa burada olmadığını söyler.'),
+    ...p('Resimlerle', 'iPad’i ortadan biraz sağa, rahat uzanacağı yere koyun. Kısa dokunuş yalnızca resmin adını okur. Basılı tutunca başlık açılır ya da cümle söylenir ve “Doğru mu?” diye sorulur. Evet derse ekran yeşil olur; hayır derse listeye döner.', 'Aradığı şey yoksa “Başka bir şey”e basar. Varsa sonraki sayfa açılır, yoksa burada olmadığını söyler.'),
     ...p('Tek tek sorarak', 'Kafası karışık ya da yorgunsa “Tek tek sor”a basın. iPad seçenekleri birer birer sorar. Başıyla ya da eliyle cevap verirse Evet veya Hayır’a siz basın.'),
-    ...p('Alışması için', 'Önce siz kullanın: “Ben su istiyorum” deyip suya dokunun ve su için. Günde birkaç kez, kısa ve sakin denemeler yapın.', 'Cevap için en az on saniye bekleyin. Yanlış dokunursa düzeltmeyin; dokunduğu şeyi yerine getirin ya da “Doğru mu?” diye sorun.', 'Resimlerin yerini sık değiştirmeyin; yerlerini ezberler.'),
+    ...p('Alışması için', 'Önce siz kullanın: “Ben su istiyorum” deyip suyu basılı tutun ve su için. Günde birkaç kez, kısa ve sakin denemeler yapın.', 'Cevap için en az on saniye bekleyin. Yanlış dokunursa düzeltmeyin; dokunduğu şeyi yerine getirin ya da “Doğru mu?” diye sorun.', 'Resimlerin yerini sık değiştirmeyin; yerlerini ezberler.'),
     ...p('Acil durum', 'Birden artan güçsüzlük, yüzde kayma, ani kafa karışıklığı, nefes darlığı ya da göğüs ağrısında uygulamayla uğraşmayın, 112’yi arayın.'),
     el('p', {}, el('small', {}, 'Çizimler: OpenMoji, CC BY-SA 4.0'))];
 }

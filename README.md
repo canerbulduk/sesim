@@ -6,4 +6,4 @@ There is no build step: the site is these files. Photos, voice recordings and th
 
 When you change a file, raise the number in `CACHE` in `sw.js` so installed tablets pick up the new version.
 
-Pictures: mostly [OpenMoji](https://openmoji.org), CC BY-SA 4.0. Speech: generated with [Piper](https://github.com/rhasspy/piper), Turkish voice "fettah" (dataset CC0).
+Pictures: mostly [OpenMoji](https://openmoji.org), CC BY-SA 4.0. Speech: generated with [Piper](https://github.com/rhasspy/piper), Turkish voices "fettah" and "fahrettin" (dataset CC0).

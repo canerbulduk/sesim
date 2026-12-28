@@ -37,6 +37,11 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .fig [data-r]{cursor:pointer}
 .fig span{position:absolute;bottom:10px;font-weight:700;font-size:18px;color:#17161a}
 .fig .l{left:16px}.fig .r{right:16px}
+/* fills while a picture is held */
+.tile{position:relative;overflow:hidden}.tile>*{position:relative}
+.tile::before{content:"";position:absolute;inset:0;background:#17161a;transform:scaleX(0);transform-origin:left}
+.tile.holding::before{transform:none;transition:transform var(--hold) linear}
+.fig .holding{opacity:.55;transition:opacity var(--hold) linear}
 .body .side{display:grid;grid-template:repeat(2,minmax(0,1fr))/repeat(2,minmax(0,1fr));gap:14px;min-height:0}
 .one{background:var(--c);color:#fff;border-radius:30px;padding:18px;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:10px;text-align:center}
 .one p{margin:0;font-size:clamp(28px,5vw,64px);line-height:1.08;font-weight:800}
